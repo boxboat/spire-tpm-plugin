@@ -23,7 +23,9 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/bloomberg/spire-tpm-plugin/pkg/common_test"
 	"github.com/google/go-attestation/attest"
+	sim "github.com/google/go-tpm-tools/simulator"
 	nodeattestorv1 "github.com/spiffe/spire-plugin-sdk/proto/spire/plugin/agent/nodeattestor/v1"
 	configv1 "github.com/spiffe/spire-plugin-sdk/proto/spire/service/common/config/v1"
 	"google.golang.org/grpc/codes"
@@ -45,6 +47,8 @@ type Plugin struct {
 
 type Config struct {
 	trustDomain string
+	SeedPath    string `hcl:"seed_path"`
+	seed        int64
 }
 
 func (p *Plugin) Configure(ctx context.Context, req *configv1.ConfigureRequest) (*configv1.ConfigureResponse, error) {
@@ -64,6 +68,11 @@ func (p *Plugin) Configure(ctx context.Context, req *configv1.ConfigureRequest) 
 	defer p.m.Unlock()
 
 	config.trustDomain = req.CoreConfiguration.TrustDomain
+	seed, err := common.GetSeed(config.SeedPath)
+	if err != nil {
+		return nil, err
+	}
+	config.seed = seed
 	p.config = config
 
 	return &configv1.ConfigureResponse{}, nil
@@ -133,17 +142,15 @@ func (p *Plugin) AidAttestation(stream nodeattestorv1.NodeAttestor_AidAttestatio
 }
 
 func (p *Plugin) calculateResponse(ec *attest.EncryptedCredential, aikBytes []byte) (*common.ChallengeResponse, error) {
-	tpm := p.tpm
-	if tpm == nil {
-		var err error
-		tpm, err = attest.OpenTPM(&attest.OpenConfig{
-			TPMVersion: attest.TPMVersion20,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed to connect to tpm: %v", err)
-		}
-		defer tpm.Close()
+	s, err := sim.GetWithFixedSeedInsecure(p.config.seed)
+	tpm, err := attest.OpenTPM(&attest.OpenConfig{
+		TPMVersion:     attest.TPMVersion20,
+		CommandChannel: &common_test.TPMCmdChannel{ReadWriteCloser: s},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to tpm: %v", err)
 	}
+	defer tpm.Close()
 
 	aik, err := tpm.LoadAK(aikBytes)
 	if err != nil {
@@ -161,17 +168,16 @@ func (p *Plugin) calculateResponse(ec *attest.EncryptedCredential, aikBytes []by
 }
 
 func (p *Plugin) generateAttestationData() (*common.AttestationData, []byte, error) {
-	tpm := p.tpm
-	if tpm == nil {
-		var err error
-		tpm, err = attest.OpenTPM(&attest.OpenConfig{
-			TPMVersion: attest.TPMVersion20,
-		})
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to connect to tpm: %v", err)
-		}
-		defer tpm.Close()
+
+	s, err := sim.GetWithFixedSeedInsecure(p.config.seed)
+	tpm, _ := attest.OpenTPM(&attest.OpenConfig{
+		TPMVersion:     attest.TPMVersion20,
+		CommandChannel: &common_test.TPMCmdChannel{ReadWriteCloser: s},
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to connect to tpm: %v", err)
 	}
+	defer tpm.Close()
 
 	eks, err := tpm.EKs()
 	if err != nil {

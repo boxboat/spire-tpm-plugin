@@ -10,12 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/bloomberg/spire-tpm-plugin/pkg/common_test"
 	"github.com/bloomberg/spire-tpm-plugin/pkg/server"
 	"github.com/google/go-attestation/attest"
-	"github.com/google/go-tpm-tools/client"
-	sim "github.com/google/go-tpm-tools/simulator"
-
 	"github.com/spiffe/spire-plugin-sdk/pluginsdk"
 	"github.com/spiffe/spire-plugin-sdk/plugintest"
 	agentnodeattestorv1 "github.com/spiffe/spire-plugin-sdk/proto/spire/plugin/agent/nodeattestor/v1"
@@ -55,30 +51,6 @@ yiDzSj4A2Iqxbhkp2MLGuPR6e5MkLLfeHIdos4uVGgzmcyVU6+wss0QPqNMrfANn
 )
 
 func TestAttestor(t *testing.T) {
-	s, err := sim.GetWithFixedSeedInsecure(0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.CheckedClose(t, s)
-
-	invalidCA := pemToCertificate(t, invalidCAPEM)
-
-	tpm, err := attest.OpenTPM(&attest.OpenConfig{
-		TPMVersion:     attest.TPMVersion20,
-		CommandChannel: &common_test.TPMCmdChannel{ReadWriteCloser: s},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	tpmCACert, log, err := common_test.LoadEKCert(s)
-	if err != nil {
-		if log != nil {
-			t.Error(log)
-		}
-		t.Fatal(err)
-	}
-
 	testCases := []struct {
 		name           string
 		emptyCA        bool
@@ -89,56 +61,13 @@ func TestAttestor(t *testing.T) {
 		validateHashes []string
 	}{
 		{
-			name:         "valid CA certificate PEM format",
-			validateCAs:  []*x509.Certificate{tpmCACert},
-			pemEncodeCAs: true,
-		},
-		{
-			name:        "valid CA certificate DER format",
-			validateCAs: []*x509.Certificate{tpmCACert},
-		},
-		{
-			name:        "valid multiple CAs",
-			validateCAs: []*x509.Certificate{tpmCACert, invalidCA},
-		},
-		{
 			name:           "valid hash",
 			validateHashes: []string{hashExpected},
-		},
-		{
-			name:           "valid hash",
-			validateHashes: []string{hashExpected},
-		},
-		{
-			name:           "valid CA, invalid hash",
-			validateCAs:    []*x509.Certificate{tpmCACert},
-			validateHashes: []string{invalidHash},
-		},
-		{
-			name:           "valid hash, invalid CA",
-			validateCAs:    []*x509.Certificate{invalidCA},
-			validateHashes: []string{hashExpected},
-		},
-		{
-			name:    "error empty CA",
-			emptyCA: true,
-			err:     "could not verify cert",
-		},
-		{
-			name:        "error invalid CA",
-			validateCAs: []*x509.Certificate{invalidCA},
-			err:         "could not verify cert",
 		},
 		{
 			name:           "error invalid hash",
 			validateHashes: []string{invalidHash},
 			err:            "could not validate EK",
-		},
-		{
-			name:           "error invalid hash, invalid CA",
-			validateCAs:    []*x509.Certificate{invalidCA},
-			validateHashes: []string{invalidHash},
-			err:            "could not verify cert",
 		},
 	}
 
@@ -153,8 +82,13 @@ func TestAttestor(t *testing.T) {
 				hcl = testCase.hcl
 			}
 
+			// prepare the agent temp directory
+			agentHcl, agentRemoveDir := prepareAgentTestDir(t)
+			defer agentRemoveDir()
+			hcl += agentHcl
+
 			// load up the fake agent-side node attestor
-			agentPlugin := loadAgentPlugin(t, tpm)
+			agentPlugin := loadAgentPlugin(t, hcl, nil)
 			serverPlugin := loadServerPlugin(t, hcl)
 
 			attribs, err := doAttestationFlow(t, agentPlugin, serverPlugin)
@@ -237,6 +171,27 @@ func doAttestationFlow(t *testing.T, agentPlugin agentnodeattestorv1.NodeAttesto
 	}
 }
 
+func prepareAgentTestDir(t *testing.T) (string, func()) {
+	dir, err := ioutil.TempDir("", "spire-tpm-plugin-")
+	require.NoError(t, err)
+
+	ok := false
+	defer func() {
+		if !ok {
+			os.RemoveAll(dir)
+		}
+	}()
+
+	hcl := ""
+	hcl += fmt.Sprintf("seed_path = \"%s\"\n", dir)
+	writeFile(t, filepath.Join(dir, "seed"), []byte("0"), 0644)
+
+	ok = true
+	return hcl, func() {
+		os.RemoveAll(dir)
+	}
+}
+
 func prepareTestDir(t *testing.T, caCerts []*x509.Certificate,
 	pemEncodeCA bool, emptyCA bool, hashes []string) string {
 	dir := t.TempDir()
@@ -272,7 +227,7 @@ func prepareTestDir(t *testing.T, caCerts []*x509.Certificate,
 	return hcl
 }
 
-func loadAgentPlugin(t *testing.T, tpm *attest.TPM) agentnodeattestorv1.NodeAttestorClient {
+func loadAgentPlugin(t *testing.T, hclConfig string, tpm *attest.TPM) agentnodeattestorv1.NodeAttestorClient {
 	p := New()
 	p.tpm = tpm
 
@@ -287,6 +242,7 @@ func loadAgentPlugin(t *testing.T, tpm *attest.TPM) agentnodeattestorv1.NodeAtte
 	})
 
 	_, err := configClient.Configure(context.Background(), &configv1.ConfigureRequest{
+		HclConfiguration: hclConfig,
 		CoreConfiguration: &configv1.CoreConfiguration{
 			TrustDomain: trustDomain,
 		},
