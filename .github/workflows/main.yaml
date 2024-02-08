@@ -58,12 +58,18 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         ./ci/release.sh "${{ steps.compute_tag.outputs.TAG }}"
+        message="${{ steps.compute_tag.outputs.TAG }}
+
+        Checksums for SPIRE Configuration:
+        "
         assets=()
         for asset in $(ls releases); do
           assets+=("-a" "releases/$asset")
+          sum=$(tar -xf "$asset" --to-command 'sha256sum' | sed 's/[ ]*-$//')
+          message=$(echo "$message"; echo "$asset: $sum")
         done
         hub release create "${assets[@]}" \
-          -m "${{ steps.compute_tag.outputs.TAG }}" \
+          -m "$message" \
           "${{ steps.compute_tag.outputs.TAG }}"
 
     - name: Set up Buildx
