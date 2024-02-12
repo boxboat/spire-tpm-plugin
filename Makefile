@@ -6,8 +6,8 @@ ARCHITECTURES ?= amd64 arm64
 VERSION ?= develop
 DOCKER_REGISTRY ?= docker.io
 DOCKER_REPOSITORY_PREFIX ?= boxboat/spire-tpm-plugin
-BUILD_DIR ?= ./build
-RELEASES_DIR ?= ./releases
+BUILD_DIR ?=  $(shell pwd)/build
+RELEASES_DIR ?=  $(shell pwd)/releases
 PLATFORMS ?= $(foreach os, $(OSES), $(foreach architecture, $(ARCHITECTURES), --platform $(os)/$(architecture)))
 
 BUILD_TARGETS := $(foreach binary, $(BINARIES), $(foreach os, $(OSES), $(foreach architecture, $(ARCHITECTURES), $(binary)-$(os)-$(architecture))))
@@ -32,6 +32,7 @@ release: $(RELEASE_TARGETS)
 $(RELEASE_TARGETS):
 	mkdir -p releases
 	tar -cvzf $(RELEASES_DIR)/spire_tpm_plugin_$(target_binary)_$(target_os)_$(target_architecture)_$(VERSION).tar.gz -C $(BUILD_DIR)/$(target_os)/$(target_architecture) $(target_binary)
+	cd $(BUILD_DIR)/$(target_os)/$(target_architecture)/ && shasum -a 256 --binary $(target_binary) > $(RELEASES_DIR)/spire_tpm_plugin_$(target_binary)_$(target_os)_$(target_architecture)_$(VERSION).txt
 
 docker: $(DOCKER_TARGETS)
 $(DOCKER_TARGETS):
