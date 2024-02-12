@@ -57,6 +57,8 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
+        gh release create ${{ steps.compute_tag.outputs.TAG }} --verify-tag --title "Release ${{ steps.compute_tag.outputs.TAG }}"
+
         ./ci/release.sh "${{ steps.compute_tag.outputs.TAG }}"
         assets=()
         for asset in $(ls releases); do
