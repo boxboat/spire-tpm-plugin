@@ -61,10 +61,8 @@ jobs:
         assets=()
         for asset in $(ls releases); do
           assets+=("-a" "releases/$asset")
+          gh release upload "${{ steps.compute_tag.outputs.TAG }}" release/$asset 
         done
-        hub release create "${assets[@]}" \
-          -m "${{ steps.compute_tag.outputs.TAG }}" \
-          "${{ steps.compute_tag.outputs.TAG }}"
 
     - name: Set up Buildx
       if: |
