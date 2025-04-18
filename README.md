@@ -1,5 +1,7 @@
 # SPIRE TPM Plugin
 
+> **DEPRECATION NOTICE**: This repository has been adopted by the SPIFFE/SPIRE project at https://github.com/spiffe/spire-tpm-plugin with the intention of making it a native plugin. For more information, see https://github.com/spiffe/spiffe/issues/335
+
 This repository contains agent and server plugins for [SPIRE](https://github.com/spiffe/spire) to allow TPM 2-based node attestation.
 
 ## Menu
